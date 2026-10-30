@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Local sensitive configuration & generated nodes
+config.json
+antigravity-nodes.yaml
+
+# Runtime cache and temporary test runners
+cache.db
+.temp_runner/
+*.log
+
+# Large binary files (auto-detected from Clash Verge or downloaded into bin/)
+bin/mihomo.exe
+bin/*.exe
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
