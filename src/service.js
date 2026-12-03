@@ -1,15 +1,20 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const readline = require('readline');
 const YAML = require('yaml');
 const { enableSystemProxy, disableSystemProxy, getSystemProxy } = require('./sysproxy');
-const { c } = require('./reporter');
+
+const MAIN_GROUP = '🎯 Antigravity-Select';
+const AUTO_GROUP = '🚀 Antigravity-Auto';
 
 /**
- * 启动独立的 Antigravity 加速服务
+ * 启动独立加速核心守护进程
  */
-async function startStandaloneService(passedNodes, options = {}) {
+async function launchServiceDaemon(passedNodes, options = {}) {
+  if (!passedNodes || passedNodes.length === 0) {
+    throw new Error('没有可用的加速节点');
+  }
+
   const port = options.port || 10808;
   const ctlPort = options.ctlPort || 10809;
   const corePath = options.executablePath || path.join(__dirname, '..', 'bin', 'mihomo.exe');
@@ -24,9 +29,14 @@ async function startStandaloneService(passedNodes, options = {}) {
   }
 
   // 排序节点 (延迟低排在前面)
-  const sorted = [...passedNodes].sort((a, b) => a.delay - b.delay);
+  const sorted = [...passedNodes].sort((a, b) => (a.delay || 9999) - (b.delay || 9999));
   const rawProxies = sorted.map(item => item.proxy);
   const proxyNames = rawProxies.map(p => p.name);
+
+  // 如果指定了首选节点，把主选组默认指向它，否则走自动优选
+  const preferredNode = options.selectedNode && proxyNames.includes(options.selectedNode)
+    ? options.selectedNode
+    : null;
 
   // 构建独立加速配置
   const serviceConfig = {
@@ -47,40 +57,40 @@ async function startStandaloneService(passedNodes, options = {}) {
     proxies: rawProxies,
     'proxy-groups': [
       {
-        name: '🚀 Antigravity-Auto',
+        name: MAIN_GROUP,
+        type: 'select',
+        proxies: [AUTO_GROUP, ...proxyNames]
+      },
+      {
+        name: AUTO_GROUP,
         type: 'url-test',
         url: 'https://www.google.com/generate_204',
         interval: 120,
         tolerance: 50,
         proxies: proxyNames
-      },
-      {
-        name: '🎯 Antigravity-Manual',
-        type: 'select',
-        proxies: ['🚀 Antigravity-Auto', ...proxyNames]
       }
     ],
     rules: [
       // Antigravity & Google 核心 API 与认证
-      'DOMAIN-SUFFIX,googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,google.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,gstatic.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,gemini.google.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,googleusercontent.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,cloudresourcemanager.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,cloudaicompanion.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,cloudcode-pa.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,aicode.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,generativelanguage.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,aiplatform.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-SUFFIX,play.googleapis.com,🚀 Antigravity-Auto',
-      'DOMAIN-KEYWORD,antigravity,🚀 Antigravity-Auto',
-      'DOMAIN-KEYWORD,gemini,🚀 Antigravity-Auto',
-      'DOMAIN-KEYWORD,google,🚀 Antigravity-Auto',
+      `DOMAIN-SUFFIX,googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,google.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,gstatic.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,gemini.google.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,googleusercontent.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,cloudresourcemanager.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,cloudaicompanion.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,cloudcode-pa.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,aicode.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,generativelanguage.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,aiplatform.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-SUFFIX,play.googleapis.com,${MAIN_GROUP}`,
+      `DOMAIN-KEYWORD,antigravity,${MAIN_GROUP}`,
+      `DOMAIN-KEYWORD,gemini,${MAIN_GROUP}`,
+      `DOMAIN-KEYWORD,google,${MAIN_GROUP}`,
       // 国内直连
       'GEOIP,CN,DIRECT',
-      // 其余走自动代理
-      'MATCH,🚀 Antigravity-Auto'
+      // 其余走主选代理
+      `MATCH,${MAIN_GROUP}`
     ]
   };
 
@@ -112,73 +122,85 @@ async function startStandaloneService(passedNodes, options = {}) {
   }
 
   if (!ready) {
-    proc.kill();
-    throw new Error('独立加速服务启动失败，端口可能冲突！');
+    try { proc.kill(); } catch (e) {}
+    throw new Error(`独立加速服务启动失败，端口 ${port}/${ctlPort} 可能冲突！`);
+  }
+
+  const switchNode = async (targetName) => {
+    const target = targetName || AUTO_GROUP;
+    const res = await fetch(`http://127.0.0.1:${ctlPort}/proxies/${encodeURIComponent(MAIN_GROUP)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: target }),
+      signal: AbortSignal.timeout(3000)
+    });
+    if (!res.ok) {
+      throw new Error(`切换节点失败: HTTP ${res.status}`);
+    }
+    try {
+      await fetch(`http://127.0.0.1:${ctlPort}/connections`, { method: 'DELETE', signal: AbortSignal.timeout(1000) });
+    } catch (e) {}
+    return target;
+  };
+
+  const getStatus = async () => {
+    try {
+      const [mainRes, autoRes] = await Promise.all([
+        fetch(`http://127.0.0.1:${ctlPort}/proxies/${encodeURIComponent(MAIN_GROUP)}`, { signal: AbortSignal.timeout(1500) }).then(r => r.json()),
+        fetch(`http://127.0.0.1:${ctlPort}/proxies/${encodeURIComponent(AUTO_GROUP)}`, { signal: AbortSignal.timeout(1500) }).then(r => r.json())
+      ]);
+      const selected = mainRes.now || AUTO_GROUP;
+      const actualNode = selected === AUTO_GROUP ? (autoRes.now || sorted[0].proxy.name) : selected;
+      return {
+        running: true,
+        port,
+        ctlPort,
+        mode: selected === AUTO_GROUP ? 'auto' : 'manual',
+        selected,
+        actualNode,
+        nodeCount: sorted.length
+      };
+    } catch (e) {
+      return {
+        running: false,
+        port,
+        ctlPort,
+        mode: 'auto',
+        selected: '',
+        actualNode: '',
+        nodeCount: 0
+      };
+    }
+  };
+
+  if (preferredNode) {
+    await switchNode(preferredNode);
   }
 
   // 开启系统代理与环境变量
   enableSystemProxy(port);
 
-  // 打印运行状态面板
-  console.log(`
-${c.green}${c.bold}========================================================================${c.reset}
-${c.green}${c.bold}     🎉 Antigravity 独立加速服务已成功启动！(无需开启任何额外软件)       ${c.reset}
-${c.green}${c.bold}========================================================================${c.reset}
-  🔌 本地监听地址:    ${c.bold}127.0.0.1:${port}${c.reset} (同时支持 HTTP 与 SOCKS5)
-  🌐 Windows 系统代理: ${c.green}${c.bold}[ 已自动开启 ✔ ]${c.reset}
-  🛠️  环境变量注入:    ${c.green}${c.bold}[ HTTP_PROXY / HTTPS_PROXY 已生效 ✔ ]${c.reset}
-  ⚡ 当前主选节点:    ${c.yellow}${sorted[0].proxy.name}${c.reset} (${sorted[0].delay}ms, ${sorted[0].flag} ${sorted[0].countryName})
-  🛡️  高可用节点池:    已加载 ${c.bold}${sorted.length}${c.reset} 个可用节点 (支持自动测速与无缝故障切换)
-
-${c.cyan}${c.bold}💡 现在你可以直接在 Windows 打开 Antigravity 开始顺畅对话和编码！${c.reset}
-${c.gray}提示: 输入 'q' 或按 Ctrl+C 可停止加速并自动恢复原有网络设置。${c.reset}
-========================================================================
-`);
-
-  // 优雅退出处理
-  let isClosing = false;
-  const stopService = () => {
-    if (isClosing) return;
-    isClosing = true;
-    console.log(`\n${c.yellow}正在停止独立加速服务并还原系统网络...${c.reset}`);
-    try {
-      proc.kill();
-    } catch (e) {}
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try { proc.kill(); } catch (e) {}
     disableSystemProxy(savedProxyState);
-    console.log(`${c.green}✔ 系统网络已还原，加速服务已安全退出。${c.reset}\n`);
-    process.exit(0);
   };
-
-  process.on('SIGINT', stopService);
-  process.on('SIGTERM', stopService);
-
-  // 监听控制台交互指令
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout
-  });
-
-  rl.on('line', async (line) => {
-    const input = line.trim().toLowerCase();
-    if (input === 'q' || input === 'exit' || input === 'quit') {
-      stopService();
-    } else if (input === 's' || input === 'status') {
-      try {
-        const res = await fetch(`http://127.0.0.1:${ctlPort}/proxies/%F0%9F%9A%80%20Antigravity-Auto`);
-        const data = await res.json();
-        console.log(`\n  [状态查询] 当前自动优选节点: ${c.yellow}${data.now}${c.reset}`);
-      } catch (e) {
-        console.log('  查询状态失败');
-      }
-    }
-  });
 
   return {
     proc,
-    stopService
+    port,
+    ctlPort,
+    sorted,
+    switchNode,
+    getStatus,
+    stop
   };
 }
 
 module.exports = {
-  startStandaloneService
+  launchServiceDaemon,
+  MAIN_GROUP,
+  AUTO_GROUP
 };

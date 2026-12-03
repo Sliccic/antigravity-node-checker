@@ -1,7 +1,7 @@
 const { ProxyAgent, fetch } = require('undici');
 
-// Google Gemini 与 Antigravity 明确不支持的国家/地区列表
-const BLOCKED_COUNTRIES = ['HK', 'CN', 'MO', 'RU', 'IR', 'KP', 'SY', 'CU'];
+// Google Gemini 与 Antigravity 明确不支持的国家/地区列表（暂时移除 HK 以便放行未触发 google.com.hk 重定向的香港节点试用）
+const BLOCKED_COUNTRIES = ['CN', 'MO', 'RU', 'IR', 'KP', 'SY', 'CU'];
 
 function getFlagEmoji(countryCode) {
   if (!countryCode || countryCode.length !== 2) return '🌐';
@@ -12,12 +12,13 @@ function getFlagEmoji(countryCode) {
   return String.fromCodePoint(...codePoints);
 }
 
-async function runWithConcurrency(items, limit, fn) {
+async function runWithConcurrency(items, limit, fn, shouldAbort) {
   const results = new Array(items.length);
   let index = 0;
 
   async function worker() {
     while (index < items.length) {
+      if (shouldAbort && shouldAbort()) break;
       const i = index++;
       results[i] = await fn(items[i], i);
     }
@@ -29,16 +30,18 @@ async function runWithConcurrency(items, limit, fn) {
   }
 
   await Promise.all(workers);
-  return results;
+  return results.filter(Boolean);
 }
 
 /**
  * 阶段一：批量快速测试节点对 Google 的基础连通性与延迟
  */
-async function testGooglePings(instance, proxies, onProgress) {
+async function testGooglePings(instance, proxies, onProgress, options = {}) {
   const { ctlPort } = instance;
+  const { shouldAbort } = options;
 
   const results = await runWithConcurrency(proxies, 8, async (proxy, idx) => {
+    if (shouldAbort && shouldAbort()) return null;
     const encoded = encodeURIComponent(proxy.name);
     const testUrl = `http://127.0.0.1:${ctlPort}/proxies/${encoded}/delay?url=https://www.google.com/generate_204&timeout=3500`;
 
@@ -74,7 +77,7 @@ async function testGooglePings(instance, proxies, onProgress) {
     }
 
     return itemResult;
-  });
+  }, shouldAbort);
 
   return results;
 }
@@ -124,29 +127,33 @@ async function checkGeo(agent) {
  * Google Cloud Code PA / Antigravity 后端会直接拒绝香港出海流量 (报错 400 Bad Request, Location not supported)
  */
 async function checkGoogleInternalRegion(agent) {
-  try {
-    const res = await fetch('https://www.google.com', {
-      dispatcher: agent,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(5000)
-    });
-    const loc = res.headers.get('location') || '';
-    const cookie = res.headers.get('set-cookie') || '';
-    const isHkCn = loc.includes('google.com.hk') || loc.includes('google.cn') || cookie.includes('.google.com.hk') || cookie.includes('.google.cn');
-    return {
-      ok: true,
-      status: res.status,
-      isGoogleHk: isHkCn,
-      location: loc
-    };
-  } catch (e) {
-    return {
-      ok: false,
-      status: 0,
-      isGoogleHk: false,
-      location: e.message
-    };
+  let lastError = '未知错误';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch('https://www.google.com', {
+        dispatcher: agent,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(7500)
+      });
+      const loc = res.headers.get('location') || '';
+      const cookie = res.headers.get('set-cookie') || '';
+      const isHkCn = loc.includes('google.com.hk') || loc.includes('google.cn') || cookie.includes('.google.com.hk') || cookie.includes('.google.cn');
+      return {
+        ok: true,
+        status: res.status,
+        isGoogleHk: isHkCn,
+        location: loc
+      };
+    } catch (e) {
+      lastError = e.message;
+    }
   }
+  return {
+    ok: false,
+    status: 0,
+    isGoogleHk: false,
+    location: lastError
+  };
 }
 
 // 检查网页版 Gemini (gemini.google.com)
@@ -231,11 +238,16 @@ async function checkCloudCodePa(agent) {
 /**
  * 阶段二：对存活节点进行 Antigravity / Gemini 专属可用性与出口地理信息检测
  */
-async function testAntigravityCompatibility(instance, aliveNodes, onProgress) {
+async function testAntigravityCompatibility(instance, aliveNodes, onProgress, options = {}) {
   const { ctlPort, mixedPort, groupName } = instance;
+  const { allowHk = true, shouldAbort } = options;
+  const activeBlockedCountries = allowHk
+    ? BLOCKED_COUNTRIES
+    : Array.from(new Set(['HK', ...BLOCKED_COUNTRIES]));
   const detailedResults = [];
 
   for (let i = 0; i < aliveNodes.length; i++) {
+    if (shouldAbort && shouldAbort()) break;
     const { proxy, delay } = aliveNodes[i];
 
     // 1. 切换测试分组至当前节点
@@ -273,26 +285,31 @@ async function testAntigravityCompatibility(instance, aliveNodes, onProgress) {
     }
 
     const apiReady = geminiApi.ok && accountsOk && cloudCodeOk;
-    const isExportHkCn = BLOCKED_COUNTRIES.includes(geo.countryCode);
-    const isGoogleHkRedirect = googleRegion && googleRegion.isGoogleHk;
+    const isExportHkCn = activeBlockedCountries.includes(geo.countryCode);
+    const googleCheckOk = Boolean(googleRegion && googleRegion.ok);
+    const isGoogleHkRedirect = Boolean(googleRegion && googleRegion.isGoogleHk);
 
-    // 严谨判定逻辑：
-    // 1. 如果出口物理IP归属为香港/大陆等不支持区域 -> 100% 地区受限 (REGION_BLOCKED)
-    // 2. 如果 Google 搜索判定将流量重定向至 google.com.hk (典型如部分台湾、新加坡、日本流媒体节点) -> 100% 地区受限 (REGION_BLOCKED)
-    // 3. 如果 Gemini API 返回 User location is not supported -> 100% 地区受限 (REGION_BLOCKED)
-    // 4. 如果核心 API、Accounts、CloudCode 全通且无 HK 污染 -> 完美支持 Antigravity (PASS)
+    // 严谨判定逻辑（Fail-Closed：送中检测失败/超时绝不放行）：
+    // 1. 如果出口物理IP归属为黑名单不支持区域 -> 地区受限 (REGION_BLOCKED)
+    // 2. 如果 Google 搜索判定将流量重定向至 google.com.hk -> 地区受限 (REGION_BLOCKED)
+    // 3. 如果 Gemini API 返回 User location is not supported -> 地区受限 (REGION_BLOCKED)
+    // 4. 如果送中检测本身超时/连接失败 -> 无法确认是否送中，判为 FAIL
+    // 5. 如果核心 API、Accounts、CloudCode 全通且确认无 HK 重定向 -> 完美支持 Antigravity (PASS)
     let verdict = 'FAIL';
     let blockReason = '';
 
     if (isExportHkCn) {
       verdict = 'REGION_BLOCKED';
-      blockReason = `出口物理国家为 ${geo.countryCode} (Antigravity 不支持香港/大陆地区)`;
+      blockReason = `出口物理国家为 ${geo.countryCode} (Antigravity 不支持该地区)`;
     } else if (isGoogleHkRedirect) {
       verdict = 'REGION_BLOCKED';
       blockReason = 'Google判定重定向至 HK (Antigravity 报 400 Bad Request)';
     } else if (geminiApi.status === 'REGION_BLOCKED') {
       verdict = 'REGION_BLOCKED';
       blockReason = 'Gemini API 明确提示地区受限';
+    } else if (!googleCheckOk) {
+      verdict = 'FAIL';
+      blockReason = `Google 送中检测失败 (${googleRegion ? googleRegion.location : '超时'})`;
     } else if (apiReady) {
       verdict = 'PASS';
     } else if (webOk && !apiReady) {
@@ -316,6 +333,8 @@ async function testAntigravityCompatibility(instance, aliveNodes, onProgress) {
       apiReady,
       geminiOk: geminiApi.ok,
       geminiMsg: geminiApi.msg,
+      googleCheckOk,
+      googleStatus: googleRegion ? googleRegion.status : 0,
       isGoogleHk: isGoogleHkRedirect,
       blockReason,
       verdict

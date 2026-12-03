@@ -1,0 +1,1474 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <title>Antigravity 节点智能筛选与独立加速器</title>
+  <style>
+    :root {
+      --bg: #080c16;
+      --bg-glow-1: rgba(56, 189, 248, 0.12);
+      --bg-glow-2: rgba(16, 185, 129, 0.10);
+      --surface: rgba(15, 23, 42, 0.78);
+      --surface-hover: rgba(30, 41, 59, 0.8);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --accent: #38bdf8;
+      --accent-strong: #0284c7;
+      --green: #10b981;
+      --green-bg: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --red: #f43f5e;
+      --red-bg: rgba(244, 63, 94, 0.14);
+      --purple-bg: rgba(167, 139, 250, 0.14);
+      --radius: 14px;
+      --radius-sm: 9px;
+      --font-sans: "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Native Desktop Titlebar */
+    .titlebar {
+      height: 40px;
+      background: #0b1120;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 150px 0 16px;
+      -webkit-app-region: drag;
+    }
+
+    .titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #e2e8f0;
+    }
+
+    .titlebar-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    .titlebar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      -webkit-app-region: no-drag;
+    }
+
+    /* Scrollable App Viewport */
+    .app-scroll {
+      height: calc(100vh - 40px);
+      overflow-y: auto;
+      background-image:
+        radial-gradient(circle at 12% 8%, var(--bg-glow-1), transparent 42%),
+        radial-gradient(circle at 88% 12%, var(--bg-glow-2), transparent 38%);
+    }
+
+    .app-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .app-scroll::-webkit-scrollbar-track { background: transparent; }
+    .app-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 999px; }
+    .app-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+
+    .container {
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 18px 22px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Status Pills */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .status-pill.active {
+      background: var(--green-bg);
+      border-color: rgba(16, 185, 129, 0.38);
+      color: #6ee7b7;
+    }
+
+    .status-pill.warn {
+      background: var(--amber-bg);
+      border-color: rgba(245, 158, 11, 0.38);
+      color: #fcd34d;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-dim);
+    }
+
+    .status-pill.active .dot {
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.22);
+      animation: pulse 2s infinite;
+    }
+
+    .status-pill.warn .dot { background: var(--amber); }
+
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25); }
+      50% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.08); }
+    }
+
+    /* Card */
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+
+    /* Config Form */
+    .config-grid {
+      display: grid;
+      grid-template-columns: 1fr 220px auto;
+      gap: 12px;
+      align-items: end;
+    }
+
+    @media (max-width: 900px) {
+      .config-grid { grid-template-columns: 1fr; }
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .input-group {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .input {
+      width: 100%;
+      background: rgba(2, 6, 23, 0.68);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 13px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      user-select: text;
+    }
+
+    .input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
+    }
+
+    .input-mono {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+
+    .options-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .toggles {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    .switch-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      appearance: none;
+      background: rgba(100, 116, 139, 0.35);
+      border-radius: 999px;
+      cursor: pointer;
+      outline: none;
+      transition: background 0.2s;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.2s;
+    }
+
+    .switch:checked { background: var(--accent-strong); }
+    .switch:checked::after { transform: translateX(16px); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 9px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      font-family: inherit;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      color: #fff;
+      box-shadow: 0 5px 18px rgba(14, 165, 233, 0.26);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 7px 22px rgba(14, 165, 233, 0.36);
+    }
+
+    .btn-success {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #fff;
+      box-shadow: 0 5px 16px rgba(16, 185, 129, 0.24);
+    }
+
+    .btn-success:hover:not(:disabled) { transform: translateY(-1px); }
+
+    .btn-danger {
+      background: var(--red-bg);
+      border-color: rgba(244, 63, 94, 0.35);
+      color: #fda4af;
+    }
+
+    .btn-danger:hover:not(:disabled) { background: rgba(244, 63, 94, 0.24); }
+
+    .btn-ghost {
+      background: rgba(30, 41, 59, 0.65);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background: var(--surface-hover);
+    }
+
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 7px; }
+
+    /* Progress & KPI */
+    .progress-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .steps { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+    .step-chip {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(30, 41, 59, 0.6);
+      color: var(--text-dim);
+      border: 1px solid transparent;
+    }
+
+    .step-chip.active {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+    }
+
+    .step-chip.done { background: var(--green-bg); color: #6ee7b7; }
+
+    .progress-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(30, 41, 59, 0.9);
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #0ea5e9, #10b981);
+      transition: width 0.25s ease;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+    }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .kpi {
+      background: rgba(2, 6, 23, 0.48);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 14px;
+    }
+
+    .kpi-label { font-size: 12px; color: var(--text-muted); }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-top: 3px;
+    }
+
+    .kpi-value.green { color: #34d399; }
+    .kpi-value.amber { color: #fbbf24; }
+    .kpi-value.cyan { color: #38bdf8; }
+    .kpi-value.red { color: #fb7185; }
+
+    /* Table Controls */
+    .table-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    .tab {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      background: transparent;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .tab:hover { color: var(--text); background: rgba(30, 41, 59, 0.6); }
+
+    .tab.active {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+    }
+
+    .table-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .search-box { width: 190px; padding: 6px 11px; font-size: 12.5px; }
+
+    /* Data Table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      background: rgba(2, 6, 23, 0.45);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      text-align: left;
+    }
+
+    thead th {
+      padding: 11px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: rgba(15, 23, 42, 0.92);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    thead th.sortable { cursor: pointer; }
+    thead th.sortable:hover { color: var(--text); }
+
+    tbody tr { border-bottom: 1px solid rgba(148, 163, 184, 0.08); transition: background 0.12s; }
+    tbody tr:last-child { border-bottom: none; }
+    tbody tr:hover { background: rgba(30, 41, 59, 0.45); }
+    tbody tr.active-node { background: rgba(16, 185, 129, 0.09); }
+
+    td { padding: 10px 13px; vertical-align: middle; white-space: nowrap; }
+
+    .node-name-cell { display: flex; align-items: center; gap: 8px; max-width: 245px; }
+    .node-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text); user-select: text; }
+
+    .proto-badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--purple-bg);
+      color: #c4b5fd;
+      flex-shrink: 0;
+    }
+
+    .geo-cell { display: flex; flex-direction: column; gap: 2px; }
+    .geo-ip { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); user-select: text; }
+
+    .latency { font-family: var(--font-mono); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .lat-good { color: #34d399; }
+    .lat-mid { color: #fbbf24; }
+    .lat-bad { color: #fb7185; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .badge-pass { background: var(--green-bg); color: #6ee7b7; }
+    .badge-warn { background: var(--amber-bg); color: #fcd34d; }
+    .badge-fail { background: var(--red-bg); color: #fda4af; }
+    .badge-muted { background: rgba(100, 116, 139, 0.16); color: var(--text-muted); }
+
+    .reason-text {
+      font-size: 11px;
+      color: var(--text-muted);
+      max-width: 230px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+
+    .empty-state { padding: 48px 20px; text-align: center; color: var(--text-muted); }
+    .empty-state h3 { font-size: 15px; color: var(--text); margin-bottom: 6px; }
+
+    /* Active Service Banner */
+    .service-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 13px 18px;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.16), rgba(14, 165, 233, 0.12));
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: var(--radius);
+    }
+
+    .service-banner.show { display: flex; }
+
+    /* Log Console */
+    .log-card summary {
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .log-box {
+      margin-top: 10px;
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      height: 150px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.55;
+      user-select: text;
+    }
+
+    .log-line { color: var(--text-muted); }
+    .log-line.success { color: #6ee7b7; }
+    .log-line.warn { color: #fcd34d; }
+    .log-line.error { color: #fda4af; }
+    .log-time { color: var(--text-dim); margin-right: 8px; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #1e293b;
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 10px 15px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Saved Subscriptions Bar */
+    .sub-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sub-bar-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-right: 4px;
+    }
+
+    .sub-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .sub-chip:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .sub-chip.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
+
+    .sub-chip-name {
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sub-chip-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 11px;
+      cursor: pointer;
+      line-height: 1;
+      transition: all 0.12s;
+    }
+
+    .sub-chip-btn:hover {
+      background: rgba(148, 163, 184, 0.22);
+      color: var(--text);
+    }
+
+    .sub-chip-btn.del:hover {
+      background: var(--red-bg);
+      color: #fda4af;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+
+    .modal-backdrop.show { display: flex; }
+
+    .modal-card {
+      width: 480px;
+      max-width: calc(100vw - 32px);
+      background: #0f172a;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .modal-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <!-- Native Desktop Title Bar -->
+  <div class="titlebar">
+    <div class="titlebar-left">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <defs>
+          <linearGradient id="geminiGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#9B72CB"/>
+            <stop offset="52%" stop-color="#4285F4"/>
+            <stop offset="100%" stop-color="#38BDF8"/>
+          </linearGradient>
+        </defs>
+        <path d="M12 2C12.45 7.45 16.55 11.55 22 12C16.55 12.45 12.45 16.55 12 22C11.55 16.55 7.45 12.45 2 12C7.45 11.55 11.55 7.45 12 2Z" fill="url(#geminiGrad)"/>
+      </svg>
+      <span>Antigravity 节点智能筛选与独立加速器</span>
+      <span class="titlebar-badge">桌面独立版</span>
+    </div>
+
+    <div class="titlebar-right">
+      <div id="corePill" class="status-pill">
+        <span class="dot"></span>
+        <span id="coreText">探测内核中...</span>
+      </div>
+      <div id="servicePill" class="status-pill">
+        <span class="dot"></span>
+        <span id="serviceText">独立加速未启动</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Scroll Area -->
+  <div class="app-scroll">
+    <div class="container">
+      <!-- Active Service Banner -->
+      <section id="serviceBanner" class="service-banner">
+        <div>
+          <div style="font-weight: 700; font-size: 13.5px; color: #6ee7b7;">
+            ⚡ 独立加速服务正在运行 · 本地代理 <span id="bannerPort" class="input-mono">127.0.0.1:10808</span>（已自动接管系统代理与环境变量）
+          </div>
+          <div style="font-size: 12px; color: #cbd5e1; margin-top: 2px;">
+            当前出口节点：<strong id="bannerNode">-</strong> · 模式：<span id="bannerMode">自动优选</span>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnAutoMode" class="btn btn-ghost btn-sm" onclick="switchServiceNode('')">切回自动优选</button>
+          <button class="btn btn-danger btn-sm" onclick="stopService()">停止加速并还原网络</button>
+        </div>
+      </section>
+
+      <!-- Scan Configuration Card -->
+      <section class="card">
+        <div class="sub-bar">
+          <span class="sub-bar-label">已存订阅：</span>
+          <div id="subList" style="display:flex; flex-wrap:wrap; gap:7px; align-items:center;"></div>
+          <button id="btnAddSub" class="btn btn-ghost btn-sm" type="button" onclick="openSubModal()">+ 添加 / 保存订阅</button>
+        </div>
+
+        <div class="config-grid">
+          <div class="field">
+            <label for="subInput">当前订阅链接或本地配置文件</label>
+            <div class="input-group">
+              <input id="subInput" class="input input-mono" type="text" placeholder="https://... 或选择本地 YAML / TXT 文件" oninput="renderSubscriptions()" />
+              <button id="btnPickFile" class="btn btn-ghost" type="button" onclick="pickLocalFile()">浏览文件</button>
+              <button id="btnQuickSaveSub" class="btn btn-ghost" type="button" onclick="quickSaveCurrentSub()">保存</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="keywordInput">关键词过滤（可选）</label>
+            <input id="keywordInput" class="input" type="text" placeholder="例如: 日本|美国|HY2 (留空全测)" />
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button id="btnStartScan" class="btn btn-primary" onclick="startScan(false)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              开始智能检测
+            </button>
+            <button id="btnScanAllSubs" class="btn btn-ghost" style="display:none;" onclick="startScan(true)" title="合并测试所有已保存的订阅">测全部订阅</button>
+            <button id="btnStopScan" class="btn btn-danger" style="display:none;" onclick="stopScan()">停止检测</button>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; font-size:12px; color:var(--text-dim);">
+          <span>默认全量检测全部连通节点 · 自动排查 Google 送中重定向与 API 区域风控</span>
+          <span>端口隔离运行，关闭本窗口时自动清理并还原系统网络</span>
+        </div>
+      </section>
+
+      <!-- Progress & KPI Cards -->
+      <section class="card">
+        <div class="progress-header">
+          <div class="steps">
+            <span id="stepFetch" class="step-chip">1. 拉取订阅</span>
+            <span id="stepPing" class="step-chip">2. 并发连通测速</span>
+            <span id="stepDeep" class="step-chip">3. 送中与 API 深度验证</span>
+            <span id="stepDone" class="step-chip">4. 完成导出</span>
+          </div>
+          <div id="progressLabel" style="font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;">
+            就绪，等待开始检测
+          </div>
+        </div>
+
+        <div class="progress-track">
+          <div id="progressBar" class="progress-bar"></div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">待测节点总数</div>
+            <div id="kpiTotal" class="kpi-value">0</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Google 连通存活</div>
+            <div id="kpiAlive" class="kpi-value cyan">0</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">完美可用 (Antigravity)</div>
+            <div id="kpiPass" class="kpi-value green">0</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">送中 / 地区受限拦截</div>
+            <div id="kpiBlocked" class="kpi-value amber">0</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">仅网页 / 失败 / 超时</div>
+            <div id="kpiFail" class="kpi-value red">0</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Results Table Card -->
+      <section class="card">
+        <div class="table-toolbar">
+          <div class="tabs">
+            <button class="tab active" data-filter="ALL" onclick="setFilter('ALL')">全部 (<span id="cntAll">0</span>)</button>
+            <button class="tab" data-filter="PASS" onclick="setFilter('PASS')">🟢 完美可用 (<span id="cntPass">0</span>)</button>
+            <button class="tab" data-filter="REGION_BLOCKED" onclick="setFilter('REGION_BLOCKED')">🟡 送中/地区受限 (<span id="cntBlocked">0</span>)</button>
+            <button class="tab" data-filter="WEB_ONLY" onclick="setFilter('WEB_ONLY')">🟡 仅网页 (<span id="cntWeb">0</span>)</button>
+            <button class="tab" data-filter="FAIL" onclick="setFilter('FAIL')">🔴 失败/超时 (<span id="cntFail">0</span>)</button>
+          </div>
+
+          <div class="table-actions">
+            <input id="searchInput" class="input search-box" type="text" placeholder="搜索节点名 / IP / 国家..." oninput="renderTable()" />
+            <button id="btnOpenFolder" class="btn btn-ghost btn-sm" onclick="openExportFolder()" disabled>打开文件位置</button>
+            <button id="btnSaveYaml" class="btn btn-ghost btn-sm" onclick="saveExportAs()" disabled>另存 YAML</button>
+            <button id="btnStartService" class="btn btn-success btn-sm" onclick="startService('')" disabled>一键启动独立加速</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="sortable" onclick="setSort('name')">节点名称 / 协议</th>
+                <th>出口地区 & IP</th>
+                <th class="sortable" onclick="setSort('delay')">延迟</th>
+                <th>Google 送中检测</th>
+                <th>网页 Gemini</th>
+                <th>Antigravity API</th>
+                <th class="sortable" onclick="setSort('verdict')">综合判定与详情</th>
+                <th style="text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody">
+              <tr>
+                <td colspan="8">
+                  <div class="empty-state">
+                    <h3>暂无检测数据</h3>
+                    <p>在上方填入订阅链接或选择本地文件，点击「开始智能检测」即可开始。</p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Live Logs -->
+      <section class="card log-card">
+        <details open>
+          <summary>
+            <span>实时检测日志</span>
+            <button class="btn btn-ghost btn-sm" type="button" onclick="clearLogs(event)">清空</button>
+          </summary>
+          <div id="logBox" class="log-box"></div>
+        </details>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <!-- Add / Edit Subscription Modal -->
+  <div id="subModal" class="modal-backdrop" onclick="if (event.target === this) closeSubModal()">
+    <div class="modal-card">
+      <div id="subModalTitle" class="modal-title">添加 / 编辑订阅</div>
+      <div class="field">
+        <label for="modalSubName">备注名称</label>
+        <input id="modalSubName" class="input" type="text" placeholder="例如：魔界机场、主用机场" />
+      </div>
+      <div class="field">
+        <label for="modalSubUrl">订阅链接或本地文件路径</label>
+        <input id="modalSubUrl" class="input input-mono" type="text" placeholder="https://... 或 C:\path\to\nodes.yaml" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" onclick="closeSubModal()">取消</button>
+        <button class="btn btn-primary" type="button" onclick="saveSubFromModal()">保存订阅</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const api = window.antigravityApi;
+
+    const uiState = {
+      results: [],
+      subscriptions: [],
+      editingSubId: null,
+      filter: 'ALL',
+      sortBy: 'default',
+      sortAsc: true,
+      scan: { running: false, phase: 'idle', totalTarget: 0, pingDone: 0, aliveCount: 0, deepTotal: 0, deepDone: 0 },
+      service: { running: false, port: 10808, actualNode: '', mode: 'auto' },
+      hasExport: false
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function appendLog(level, text, time) {
+      const box = document.getElementById('logBox');
+      const div = document.createElement('div');
+      div.className = `log-line ${level || ''}`;
+      div.innerHTML = `<span class="log-time">[${escapeHtml(time || new Date().toLocaleTimeString('zh-CN', { hour12: false }))}]</span>${escapeHtml(text)}`;
+      box.appendChild(div);
+      if (box.children.length > 300) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function clearLogs(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      document.getElementById('logBox').innerHTML = '';
+    }
+
+    function applySnapshot(snap) {
+      if (snap.lastSub && !document.getElementById('subInput').value) {
+        document.getElementById('subInput').value = snap.lastSub;
+      }
+
+      const corePill = document.getElementById('corePill');
+      const coreText = document.getElementById('coreText');
+      if (snap.coreReady) {
+        corePill.className = 'status-pill active';
+        coreText.textContent = 'Mihomo 内核就绪';
+      } else {
+        corePill.className = 'status-pill warn';
+        coreText.textContent = '未检测到内核';
+      }
+
+      uiState.hasExport = Boolean(snap.hasExport);
+      uiState.subscriptions = Array.isArray(snap.subscriptions) ? snap.subscriptions : [];
+      uiState.scan = snap.scan || uiState.scan;
+      uiState.results = (snap.scan && snap.scan.results) ? snap.scan.results : [];
+      if (snap.service) uiState.service = snap.service;
+
+      renderSubscriptions();
+      updateControls();
+      updateProgress();
+      updateServiceBanner();
+      renderTable();
+    }
+
+    function renderSubscriptions() {
+      const container = document.getElementById('subList');
+      const curUrl = document.getElementById('subInput').value.trim();
+
+      if (!uiState.subscriptions || uiState.subscriptions.length === 0) {
+        container.innerHTML = `<span style="font-size:12px; color:var(--text-dim);">暂无已存订阅</span>`;
+      } else {
+        container.innerHTML = uiState.subscriptions.map(s => {
+          const isActive = curUrl && curUrl === s.url;
+          return `
+            <div class="sub-chip ${isActive ? 'active' : ''}" data-id="${escapeHtml(s.id)}" title="${escapeHtml(s.url)}" onclick="selectSub(this.dataset.id)">
+              <span class="sub-chip-name">${escapeHtml(s.name)}</span>
+              <button class="sub-chip-btn" type="button" title="重命名/编辑" data-id="${escapeHtml(s.id)}" onclick="editSub(event, this.dataset.id)">✎</button>
+              <button class="sub-chip-btn del" type="button" title="删除此订阅" data-id="${escapeHtml(s.id)}" onclick="deleteSub(event, this.dataset.id)">×</button>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const btnAll = document.getElementById('btnScanAllSubs');
+      if (btnAll) {
+        const canScanAll = !uiState.scan.running && uiState.subscriptions.length >= 2;
+        btnAll.style.display = canScanAll ? 'inline-flex' : 'none';
+        btnAll.textContent = `测全部 (${uiState.subscriptions.length})`;
+      }
+    }
+
+    async function selectSub(id) {
+      if (uiState.scan.running) return;
+      try {
+        const res = await api.selectSubscription(id);
+        uiState.subscriptions = res.subscriptions;
+        document.getElementById('subInput').value = res.lastSub;
+        renderSubscriptions();
+      } catch (err) {
+        showToast(err.message || '切换订阅失败');
+      }
+    }
+
+    function openSubModal(subItem = null) {
+      uiState.editingSubId = subItem ? subItem.id : null;
+      document.getElementById('subModalTitle').textContent = subItem ? '编辑已存订阅' : '添加 / 保存订阅';
+      document.getElementById('modalSubName').value = subItem ? subItem.name : '';
+      document.getElementById('modalSubUrl').value = subItem ? subItem.url : document.getElementById('subInput').value.trim();
+      document.getElementById('subModal').classList.add('show');
+      setTimeout(() => document.getElementById('modalSubName').focus(), 50);
+    }
+
+    function editSub(e, id) {
+      e.stopPropagation();
+      const item = uiState.subscriptions.find(s => s.id === id);
+      if (item) openSubModal(item);
+    }
+
+    function closeSubModal() {
+      document.getElementById('subModal').classList.remove('show');
+      uiState.editingSubId = null;
+    }
+
+    async function saveSubFromModal() {
+      const name = document.getElementById('modalSubName').value.trim();
+      const url = document.getElementById('modalSubUrl').value.trim();
+      if (!url) {
+        showToast('请输入订阅链接或本地路径');
+        return;
+      }
+      try {
+        const res = await api.saveSubscription({ id: uiState.editingSubId, name, url });
+        uiState.subscriptions = res.subscriptions;
+        document.getElementById('subInput').value = res.lastSub;
+        closeSubModal();
+        renderSubscriptions();
+        showToast(`已保存订阅：${res.saved.name}`);
+      } catch (err) {
+        showToast(err.message || '保存失败');
+      }
+    }
+
+    async function quickSaveCurrentSub() {
+      const url = document.getElementById('subInput').value.trim();
+      if (!url) {
+        showToast('请先输入订阅链接或选择本地文件');
+        return;
+      }
+      const existing = uiState.subscriptions.find(s => s.url === url);
+      openSubModal(existing || { id: null, name: '', url });
+    }
+
+    async function deleteSub(e, id) {
+      e.stopPropagation();
+      if (uiState.scan.running) return;
+      try {
+        const res = await api.deleteSubscription(id);
+        uiState.subscriptions = res.subscriptions;
+        const cur = document.getElementById('subInput').value.trim();
+        if (!uiState.subscriptions.some(s => s.url === cur)) {
+          document.getElementById('subInput').value = res.lastSub || '';
+        }
+        renderSubscriptions();
+        showToast('已删除订阅');
+      } catch (err) {
+        showToast(err.message || '删除失败');
+      }
+    }
+
+    function updateControls() {
+      const running = uiState.scan.running;
+      document.getElementById('btnStartScan').style.display = running ? 'none' : 'inline-flex';
+      document.getElementById('btnStopScan').style.display = running ? 'inline-flex' : 'none';
+      document.getElementById('subInput').disabled = running;
+      document.getElementById('btnPickFile').disabled = running;
+      document.getElementById('btnQuickSaveSub').disabled = running;
+      document.getElementById('btnAddSub').disabled = running;
+      document.getElementById('keywordInput').disabled = running;
+      renderSubscriptions();
+
+      const passCount = uiState.results.filter(r => r.verdict === 'PASS').length;
+      document.getElementById('btnStartService').disabled = passCount === 0;
+      const exportReady = uiState.hasExport || passCount > 0;
+      document.getElementById('btnOpenFolder').disabled = !exportReady;
+      document.getElementById('btnSaveYaml').disabled = !exportReady;
+    }
+
+    function updateServiceBanner() {
+      const srv = uiState.service;
+      const pill = document.getElementById('servicePill');
+      const text = document.getElementById('serviceText');
+      const banner = document.getElementById('serviceBanner');
+
+      if (srv && srv.running) {
+        pill.className = 'status-pill active';
+        text.textContent = `加速中 · 127.0.0.1:${srv.port}`;
+        banner.classList.add('show');
+        document.getElementById('bannerPort').textContent = `127.0.0.1:${srv.port}`;
+        document.getElementById('bannerNode').textContent = srv.actualNode || '-';
+        document.getElementById('bannerMode').textContent = srv.mode === 'manual' ? '手动指定节点' : '自动优选最低延迟';
+        document.getElementById('btnAutoMode').style.display = srv.mode === 'manual' ? 'inline-flex' : 'none';
+      } else {
+        pill.className = 'status-pill';
+        text.textContent = '独立加速未启动';
+        banner.classList.remove('show');
+      }
+    }
+
+    function updateProgress() {
+      const s = uiState.scan;
+      const steps = ['stepFetch', 'stepPing', 'stepDeep', 'stepDone'];
+      steps.forEach(id => document.getElementById(id).className = 'step-chip');
+
+      let pct = 0;
+      let label = '就绪，等待开始检测';
+
+      if (s.phase === 'fetch') {
+        document.getElementById('stepFetch').classList.add('active');
+        pct = 8;
+        label = '正在拉取并解析订阅节点...';
+      } else if (s.phase === 'ping') {
+        document.getElementById('stepFetch').classList.add('done');
+        document.getElementById('stepPing').classList.add('active');
+        const ratio = s.totalTarget ? (s.pingDone / s.totalTarget) : 0;
+        pct = 10 + Math.round(ratio * 35);
+        label = `第一轮并发测速中：${s.pingDone} / ${s.totalTarget}（已连通 ${s.aliveCount}）`;
+      } else if (s.phase === 'deep') {
+        document.getElementById('stepFetch').classList.add('done');
+        document.getElementById('stepPing').classList.add('done');
+        document.getElementById('stepDeep').classList.add('active');
+        const ratio = s.deepTotal ? (s.deepDone / s.deepTotal) : 0;
+        pct = 45 + Math.round(ratio * 55);
+        label = `第二轮深度检验中：${s.deepDone} / ${s.deepTotal}（Google 送中检测 + API 认证）`;
+      } else if (s.phase === 'done') {
+        steps.forEach(id => document.getElementById(id).classList.add('done'));
+        pct = 100;
+        const pass = uiState.results.filter(r => r.verdict === 'PASS').length;
+        label = `全部检测完成！筛选出 ${pass} 个完美支持 Antigravity 的节点`;
+      } else if (s.phase === 'error') {
+        label = `检测异常：${s.error || '未知错误'}`;
+      }
+
+      document.getElementById('progressBar').style.width = `${pct}%`;
+      document.getElementById('progressLabel').textContent = label;
+
+      const pass = uiState.results.filter(r => r.verdict === 'PASS').length;
+      const blocked = uiState.results.filter(r => r.verdict === 'REGION_BLOCKED').length;
+      const web = uiState.results.filter(r => r.verdict === 'WEB_ONLY').length;
+      const fail = uiState.results.filter(r => r.verdict === 'FAIL' || r.verdict === 'TIMEOUT').length;
+
+      document.getElementById('kpiTotal').textContent = s.totalTarget || uiState.results.length;
+      document.getElementById('kpiAlive').textContent = s.aliveCount || uiState.results.filter(r => r.delay > 0).length;
+      document.getElementById('kpiPass').textContent = pass;
+      document.getElementById('kpiBlocked').textContent = blocked;
+      document.getElementById('kpiFail').textContent = web + fail;
+
+      document.getElementById('cntAll').textContent = uiState.results.length;
+      document.getElementById('cntPass').textContent = pass;
+      document.getElementById('cntBlocked').textContent = blocked;
+      document.getElementById('cntWeb').textContent = web;
+      document.getElementById('cntFail').textContent = fail;
+    }
+
+    function setFilter(f) {
+      uiState.filter = f;
+      document.querySelectorAll('.tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.filter === f);
+      });
+      renderTable();
+    }
+
+    function setSort(field) {
+      if (uiState.sortBy === field) {
+        uiState.sortAsc = !uiState.sortAsc;
+      } else {
+        uiState.sortBy = field;
+        uiState.sortAsc = true;
+      }
+      renderTable();
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('tableBody');
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+
+      let list = uiState.results.filter(r => {
+        if (uiState.filter === 'FAIL') {
+          if (r.verdict !== 'FAIL' && r.verdict !== 'TIMEOUT') return false;
+        } else if (uiState.filter !== 'ALL' && r.verdict !== uiState.filter) {
+          return false;
+        }
+        if (q) {
+          const hay = `${r.name} ${r.ip} ${r.countryCode} ${r.countryName} ${r.type}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (uiState.sortBy !== 'default') {
+        const order = { PASS: 1, WEB_ONLY: 2, REGION_BLOCKED: 3, FAIL: 4, TIMEOUT: 5 };
+        list = [...list].sort((a, b) => {
+          let cmp = 0;
+          if (uiState.sortBy === 'delay') {
+            const da = a.delay > 0 ? a.delay : 99999;
+            const db = b.delay > 0 ? b.delay : 99999;
+            cmp = da - db;
+          } else if (uiState.sortBy === 'name') {
+            cmp = a.name.localeCompare(b.name);
+          } else if (uiState.sortBy === 'verdict') {
+            cmp = (order[a.verdict] || 9) - (order[b.verdict] || 9);
+          }
+          return uiState.sortAsc ? cmp : -cmp;
+        });
+      }
+
+      if (list.length === 0) {
+        tbody.innerHTML = `
+          <tr><td colspan="8"><div class="empty-state">
+            <h3>${uiState.results.length === 0 ? '暂无检测数据' : '没有符合筛选条件的节点'}</h3>
+            <p>${uiState.results.length === 0 ? '在上方填入订阅链接或选择本地文件，点击「开始智能检测」即可开始。' : '尝试切换上方状态标签或清空搜索关键词。'}</p>
+          </div></td></tr>`;
+        return;
+      }
+
+      const activeNode = uiState.service && uiState.service.running ? uiState.service.actualNode : '';
+
+      tbody.innerHTML = list.map(r => {
+        const isCurrent = activeNode && activeNode === r.name;
+        const latClass = r.delay <= 0 ? 'lat-bad' : r.delay < 1000 ? 'lat-good' : r.delay < 1800 ? 'lat-mid' : 'lat-bad';
+        const latText = r.delay > 0 ? `${r.delay} ms` : '超时';
+
+        let hkBadge = `<span class="badge badge-muted">-</span>`;
+        if (r.verdict !== 'TIMEOUT') {
+          if (r.isGoogleHk) {
+            hkBadge = `<span class="badge badge-warn">✖ 重定向 .hk</span>`;
+          } else if (r.googleCheckOk) {
+            hkBadge = `<span class="badge badge-pass">✔ 正常 (${r.googleStatus || 200})</span>`;
+          } else {
+            hkBadge = `<span class="badge badge-fail">✖ 检测超时</span>`;
+          }
+        }
+
+        const webBadge = r.verdict === 'TIMEOUT'
+          ? `<span class="badge badge-muted">-</span>`
+          : r.webOk
+            ? `<span class="badge badge-pass">✔ 可用</span>`
+            : `<span class="badge badge-fail">✖ 失败</span>`;
+
+        const apiBadge = r.verdict === 'TIMEOUT'
+          ? `<span class="badge badge-muted">-</span>`
+          : r.geminiOk
+            ? `<span class="badge badge-pass">✔ 通畅</span>`
+            : `<span class="badge badge-fail">✖ 受阻</span>`;
+
+        let verdictHtml = '';
+        if (r.verdict === 'PASS') {
+          verdictHtml = `<span class="badge badge-pass">🟢 完美可用</span>`;
+        } else if (r.verdict === 'REGION_BLOCKED') {
+          verdictHtml = `<span class="badge badge-warn">🟡 ${r.isGoogleHk ? 'Google送中' : '地区受限'}</span>`;
+        } else if (r.verdict === 'WEB_ONLY') {
+          verdictHtml = `<span class="badge badge-warn">🟡 仅网页可用</span>`;
+        } else if (r.verdict === 'TIMEOUT') {
+          verdictHtml = `<span class="badge badge-muted">✖ 未连通</span>`;
+        } else {
+          verdictHtml = `<span class="badge badge-fail">🔴 无法使用</span>`;
+        }
+
+        const reasonHtml = r.blockReason ? `<div class="reason-text" title="${escapeHtml(r.blockReason)}">${escapeHtml(r.blockReason)}</div>` : '';
+
+        let actionHtml = '';
+        if (r.verdict !== 'TIMEOUT') {
+          if (isCurrent) {
+            actionHtml = `<span class="badge badge-pass">⚡ 使用中</span>`;
+          } else {
+            const btnLabel = r.verdict === 'PASS' ? '启用加速' : '强行试用';
+            const btnClass = r.verdict === 'PASS' ? 'btn-success' : 'btn-ghost';
+            actionHtml = `<button class="btn ${btnClass} btn-sm" data-name="${escapeHtml(r.name)}" onclick="useNode(this.dataset.name)">${btnLabel}</button>`;
+          }
+        }
+
+        return `
+          <tr class="${isCurrent ? 'active-node' : ''}">
+            <td>
+              <div class="node-name-cell">
+                <span class="proto-badge">${escapeHtml(r.type)}</span>
+                <span class="node-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
+              </div>
+            </td>
+            <td>
+              <div class="geo-cell">
+                <span>${escapeHtml(r.flag)} ${escapeHtml(r.countryCode)}</span>
+                <span class="geo-ip">${escapeHtml(r.ip)}</span>
+              </div>
+            </td>
+            <td><span class="latency ${latClass}">${latText}</span></td>
+            <td>${hkBadge}</td>
+            <td>${webBadge}</td>
+            <td>${apiBadge}</td>
+            <td>${verdictHtml}${reasonHtml}</td>
+            <td style="text-align:right;">${actionHtml}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function pickLocalFile() {
+      const filePath = await api.pickFile();
+      if (filePath) {
+        document.getElementById('subInput').value = filePath;
+      }
+    }
+
+    async function startScan(testAllSaved = false) {
+      const sub = document.getElementById('subInput').value.trim();
+      if (!testAllSaved && !sub) {
+        showToast('请先输入订阅链接或选择本地 YAML 文件');
+        document.getElementById('subInput').focus();
+        return;
+      }
+
+      const keyword = document.getElementById('keywordInput').value.trim();
+
+      uiState.results = [];
+      renderTable();
+
+      try {
+        await api.startScan({ sub, testAllSaved, keyword, allowHk: true, limit: 0 });
+      } catch (err) {
+        showToast(err.message || '启动检测失败');
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      const modal = document.getElementById('subModal');
+      if (!modal.classList.contains('show')) return;
+      if (e.key === 'Escape') closeSubModal();
+      if (e.key === 'Enter') saveSubFromModal();
+    });
+
+    async function stopScan() {
+      await api.stopScan();
+      showToast('已发送停止请求');
+    }
+
+    async function startService(selectedNode) {
+      try {
+        const data = await api.startService({ selectedNode });
+        uiState.service = data.service;
+        updateServiceBanner();
+        renderTable();
+        showToast(`独立加速已开启：${data.service.actualNode}`);
+      } catch (err) {
+        showToast(err.message || '启动独立加速失败');
+      }
+    }
+
+    async function switchServiceNode(name) {
+      try {
+        const data = await api.switchNode(name);
+        uiState.service = data.service;
+        updateServiceBanner();
+        renderTable();
+        showToast(`已切换节点：${data.service.actualNode}`);
+      } catch (err) {
+        showToast(err.message || '切换失败');
+      }
+    }
+
+    async function useNode(name) {
+      if (uiState.service && uiState.service.running && uiState.results.find(r => r.name === name && r.verdict === 'PASS')) {
+        await switchServiceNode(name);
+      } else {
+        await startService(name);
+      }
+    }
+
+    async function stopService() {
+      const data = await api.stopService();
+      uiState.service = data.service || { running: false };
+      updateServiceBanner();
+      renderTable();
+      showToast('已停止独立加速并还原系统代理');
+    }
+
+    async function openExportFolder() {
+      const ok = await api.openExportFolder();
+      if (!ok) showToast('尚未生成 antigravity-nodes.yaml');
+    }
+
+    async function saveExportAs() {
+      try {
+        const saved = await api.saveExportAs();
+        if (saved) showToast(`已导出到：${saved}`);
+      } catch (err) {
+        showToast(err.message || '导出失败');
+      }
+    }
+
+    // 绑定 Electron IPC 实时事件
+    api.onEvent('scan:start', (d) => {
+      uiState.scan = { running: true, phase: d.phase, totalTarget: 0, pingDone: 0, aliveCount: 0, deepTotal: 0, deepDone: 0 };
+      if (Array.isArray(d.subscriptions)) uiState.subscriptions = d.subscriptions;
+      uiState.results = [];
+      updateControls();
+      updateProgress();
+      renderTable();
+    });
+
+    api.onEvent('scan:phase', (d) => {
+      Object.assign(uiState.scan, d);
+      updateProgress();
+    });
+
+    api.onEvent('scan:ping', (d) => {
+      uiState.scan.pingDone = d.current;
+      uiState.scan.totalTarget = d.total;
+      uiState.scan.aliveCount = d.aliveCount;
+      updateProgress();
+    });
+
+    api.onEvent('scan:antigravity', (d) => {
+      uiState.scan.deepDone = d.current;
+      uiState.scan.deepTotal = d.total;
+      uiState.results.push(d.item);
+      updateProgress();
+      updateControls();
+      renderTable();
+    });
+
+    api.onEvent('scan:done', (snap) => {
+      applySnapshot(snap);
+      showToast('全量检测已完成！');
+    });
+
+    api.onEvent('scan:error', (d) => {
+      uiState.scan.running = false;
+      uiState.scan.phase = d.cancelled ? 'idle' : 'error';
+      uiState.scan.error = d.error;
+      updateControls();
+      updateProgress();
+      if (!d.cancelled) showToast(d.error || '检测出错');
+    });
+
+    api.onEvent('scan:log', (d) => {
+      appendLog(d.level, d.text, d.time);
+    });
+
+    api.onEvent('service:update', (srv) => {
+      uiState.service = srv;
+      updateServiceBanner();
+      renderTable();
+    });
+
+    // 初始化读取状态
+    api.getState().then(applySnapshot);
+  </script>
+</body>
+</html>

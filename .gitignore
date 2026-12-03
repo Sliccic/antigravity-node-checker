@@ -8,11 +8,13 @@ antigravity-nodes.yaml
 # Runtime cache and temporary test runners
 cache.db
 .temp_runner/
+.active_service/
 *.log
 
 # Large binary files (auto-detected from Clash Verge or downloaded into bin/)
 bin/mihomo.exe
 bin/*.exe
+*.exe
 
 # OS & Editor files
 .DS_Store
