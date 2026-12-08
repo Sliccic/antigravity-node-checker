@@ -57,6 +57,10 @@
       -webkit-app-region: drag;
     }
 
+    body.platform-darwin .titlebar {
+      padding: 0 16px 0 84px;
+    }
+
     .titlebar-left {
       display: flex;
       align-items: center;
@@ -960,9 +964,11 @@
       if (snap.coreReady) {
         corePill.className = 'status-pill active';
         coreText.textContent = 'Mihomo 内核就绪';
+        corePill.title = snap.corePath || '';
       } else {
         corePill.className = 'status-pill warn';
         coreText.textContent = '未检测到内核';
+        corePill.title = '';
       }
 
       uiState.hasExport = Boolean(snap.hasExport);
@@ -1466,6 +1472,10 @@
       updateServiceBanner();
       renderTable();
     });
+
+    if (api.platform) {
+      document.body.classList.add(`platform-${api.platform}`);
+    }
 
     // 初始化读取状态
     api.getState().then(applySnapshot);

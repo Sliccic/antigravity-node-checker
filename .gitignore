@@ -12,9 +12,14 @@ cache.db
 *.log
 
 # Large binary files (auto-detected from Clash Verge or downloaded into bin/)
+bin/mihomo
 bin/mihomo.exe
+bin/verge-mihomo
+bin/verge-mihomo-alpha
+bin/clash-meta
 bin/*.exe
 *.exe
+electron/self-test.json
 
 # OS & Editor files
 .DS_Store

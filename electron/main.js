@@ -3,10 +3,11 @@ const fs = require('fs');
 const path = require('path');
 
 const { fetchSubscription, filterProxies, sanitizeProxies } = require('../src/parser');
-const { startMihomoInstance, findMihomoExecutable } = require('../src/core');
+const { startMihomoInstance, findMihomoExecutable, resolveCorePath, getCoreInstallHint } = require('../src/core');
 const { testGooglePings, testAntigravityCompatibility } = require('../src/tester');
 const { exportClashConfig } = require('../src/exporter');
 const { launchServiceDaemon } = require('../src/service');
+const { getPlatformName } = require('../src/sysproxy');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const CONFIG_FILE = path.join(ROOT_DIR, 'config.json');
@@ -145,7 +146,31 @@ function normalizeNodeRow(detail) {
   };
 }
 
-const corePath = findMihomoExecutable();
+function parseCustomCoreArg(argv = process.argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--core' || argv[i] === '-c') {
+      return argv[i + 1] || '';
+    }
+    if (argv[i].startsWith('--core=')) {
+      return argv[i].slice('--core='.length);
+    }
+  }
+  return process.env.MIHOMO_CORE || '';
+}
+
+function detectInitialCorePath() {
+  const customCore = parseCustomCoreArg();
+  if (customCore) {
+    try {
+      return resolveCorePath(customCore);
+    } catch (e) {
+      return '';
+    }
+  }
+  return findMihomoExecutable() || '';
+}
+
+const corePath = detectInitialCorePath();
 
 const state = {
   scan: {
@@ -225,7 +250,7 @@ async function getPublicSnapshot() {
 
 async function runScanTask({ sub, subName, testAllSaved, keyword, allowHk, limit }) {
   if (!corePath) {
-    throw new Error('未检测到 Mihomo 内核！请先安装 Clash Verge 或将 mihomo.exe 放入 bin/ 目录。');
+    throw new Error(`未检测到 Mihomo 内核！${getCoreInstallHint()}`);
   }
 
   const cfg = loadConfig();
@@ -439,7 +464,25 @@ function cleanupAll() {
 }
 
 function createWindow() {
-  Menu.setApplicationMenu(null);
+  const isMac = process.platform === 'darwin';
+
+  if (isMac) {
+    // macOS 需要保留基础应用与编辑菜单，否则 Cmd+C / Cmd+V / Cmd+A / Cmd+Q 等原生快捷键将失效
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      { role: 'windowMenu' }
+    ]));
+    if (app.dock && fs.existsSync(ICON_PNG)) {
+      app.dock.setIcon(ICON_PNG);
+    }
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+
+  const windowIcon = process.platform === 'win32'
+    ? (fs.existsSync(ICON_PATH) ? ICON_PATH : (fs.existsSync(ICON_PNG) ? ICON_PNG : undefined))
+    : (fs.existsSync(ICON_PNG) ? ICON_PNG : undefined);
 
   mainWindow = new BrowserWindow({
     width: 1260,
@@ -448,13 +491,20 @@ function createWindow() {
     minHeight: 660,
     backgroundColor: '#080c16',
     title: 'Antigravity 节点智能筛选与独立加速器',
-    icon: fs.existsSync(ICON_PATH) ? ICON_PATH : (fs.existsSync(ICON_PNG) ? ICON_PNG : undefined),
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#0b1120',
-      symbolColor: '#94a3b8',
-      height: 40
-    },
+    icon: windowIcon,
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 14, y: 12 }
+        }
+      : {
+          titleBarStyle: 'hidden',
+          titleBarOverlay: {
+            color: '#0b1120',
+            symbolColor: '#94a3b8',
+            height: 40
+          }
+        }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -616,7 +666,7 @@ ipcMain.handle('service:stop', async () => {
   }
   const status = await refreshServiceStatus();
   sendToUi('service:update', status);
-  pushLog('info', '已停止独立加速服务并还原 Windows 系统网络设置');
+  pushLog('info', `已停止独立加速服务并还原 ${getPlatformName()} 系统网络设置`);
   return { ok: true, service: status };
 });
 
@@ -628,6 +678,16 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(createWindow);
+
+process.on('SIGINT', () => {
+  cleanupAll();
+  app.quit();
+});
+
+process.on('SIGTERM', () => {
+  cleanupAll();
+  app.quit();
+});
 
 app.on('before-quit', () => {
   cleanupAll();

@@ -4,7 +4,8 @@
   "description": "Antigravity 专属节点智能筛选与独立加速器 (桌面独立版)",
   "main": "electron/main.js",
   "scripts": {
-    "start": "electron electron/main.js"
+    "start": "electron electron/main.js",
+    "test": "node --test test/*.test.js"
   },
   "keywords": [],
   "author": "",

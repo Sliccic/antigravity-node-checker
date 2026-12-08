@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('antigravityApi', {
+  platform: process.platform,
   getState: () => ipcRenderer.invoke('app:get-state'),
   pickFile: () => ipcRenderer.invoke('app:pick-file'),
   openExportFolder: () => ipcRenderer.invoke('app:open-export-folder'),
