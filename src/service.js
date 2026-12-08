@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const YAML = require('yaml');
+const { resolveCorePath, getCoreInstallHint } = require('./core');
 const { enableSystemProxy, disableSystemProxy, getSystemProxy } = require('./sysproxy');
 
 const MAIN_GROUP = '🎯 Antigravity-Select';
@@ -17,10 +18,10 @@ async function launchServiceDaemon(passedNodes, options = {}) {
 
   const port = options.port || 10808;
   const ctlPort = options.ctlPort || 10809;
-  const corePath = options.executablePath || path.join(__dirname, '..', 'bin', 'mihomo.exe');
+  const corePath = resolveCorePath(options.executablePath);
 
-  if (!fs.existsSync(corePath)) {
-    throw new Error(`未找到内置代理核心：${corePath}`);
+  if (!corePath) {
+    throw new Error(`未找到可用的代理核心！${getCoreInstallHint()}`);
   }
 
   const workDir = path.join(__dirname, '..', '.active_service');
@@ -106,10 +107,27 @@ async function launchServiceDaemon(passedNodes, options = {}) {
     windowsHide: true
   });
 
+  let spawnError = null;
+  let earlyExitCode = null;
+  proc.on('error', (err) => {
+    spawnError = err;
+  });
+  proc.on('exit', (code) => {
+    if (!ready) {
+      earlyExitCode = code;
+    }
+  });
+
   // 等待就绪
   let ready = false;
   const startTime = Date.now();
   while (Date.now() - startTime < 8000) {
+    if (spawnError) {
+      throw new Error(`启动独立加速内核失败 (${corePath}): ${spawnError.message}`);
+    }
+    if (earlyExitCode !== null) {
+      throw new Error(`独立加速内核启动后立即退出 (退出码: ${earlyExitCode})，端口 ${port}/${ctlPort} 可能冲突！`);
+    }
     try {
       const res = await fetch(`http://127.0.0.1:${ctlPort}/version`, { signal: AbortSignal.timeout(1000) });
       if (res.ok) {
@@ -178,7 +196,7 @@ async function launchServiceDaemon(passedNodes, options = {}) {
   }
 
   // 开启系统代理与环境变量
-  enableSystemProxy(port);
+  const proxyEnabled = enableSystemProxy(port);
 
   let stopped = false;
   const stop = () => {
@@ -192,6 +210,7 @@ async function launchServiceDaemon(passedNodes, options = {}) {
     proc,
     port,
     ctlPort,
+    proxyEnabled,
     sorted,
     switchNode,
     getStatus,
